@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reactive Backpressure Dashboard</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #041221;
+            margin: 0;
+            padding: 20px;
+            color: #ffffff;
+        }
+        .header {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+        .header h1 {
+            margin: 0;
+            font-size: 28px;
+            letter-spacing: 1px;
+        }
+
+        .kpi-container {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 25px;
+            gap: 15px;
+        }
+        .kpi-card {
+            background-color: #0d2847;
+            border-top: 4px solid #00a8ff;
+            border-radius: 5px;
+            flex: 1;
+            padding: 15px;
+            text-align: center;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+        }
+        .kpi-value {
+            font-size: 32px;
+            font-weight: bold;
+            margin: 10px 0 5px 0;
+            color: #ffffff;
+        }
+        .kpi-label {
+            font-size: 14px;
+            color: #8da2b5;
+        }
+
+        /* Dashboard Panels */
+        .dashboard-container {
+            display: flex;
+            gap: 20px;
+            justify-content: center;
+        }
+        .card {
+            background-color: #0b1e36;
+            padding: 20px;
+            border-radius: 8px;
+            flex: 1;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.4);
+            border: 1px solid #1a3a5a;
+        }
+        .card h2 {
+            color: #00a8ff;
+            margin-top: 0;
+            font-size: 18px;
+            border-bottom: 1px solid #1a3a5a;
+            padding-bottom: 10px;
+        }
+        .data-box {
+            background-color: #041221;
+            color: #4cd137;
+            padding: 15px;
+            border-radius: 5px;
+            font-family: 'Courier New', Courier, monospace;
+            height: 450px;
+            overflow-y: auto;
+            font-size: 13px;
+        }
+        .event-line {
+            margin-bottom: 5px;
+            padding-bottom: 5px;
+            border-bottom: 1px dashed #1a3a5a;
+        }
+        .highlight-id { color: #fbc531; }
+        .highlight-temp { color: #ff7675; }
+
+        /* Subscriber specific colors */
+        .sub-box { color: #00a8ff; }
+        .batch-divider {
+            color: #f39c12;
+            text-align: center;
+            margin: 10px 0;
+            font-weight: bold;
+            border-bottom: 1px solid #f39c12;
+        }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h1>Reactive Pipeline Monitoring</h1>
+</div>
+
+<div class="kpi-container">
+    <div class="kpi-card">
+        <div class="kpi-value" id="kpi-published">0</div>
+        <div class="kpi-label">Total Events Published</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-value" id="kpi-processed">0</div>
+        <div class="kpi-label">Events Processed (Subscriber)</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-value" id="kpi-dropped">0</div>
+        <div class="kpi-label">Events Dropped (Backpressure)</div>
+    </div>
+</div>
+
+<div class="dashboard-container">
+    <div class="card">
+        <h2>Live Stream (Publisher)</h2>
+        <div id="publisher-log" class="data-box">Connecting to backend stream...</div>
+    </div>
+
+    <div class="card">
+        <h2>Slow Subscriber (Batches of 5)</h2>
+        <div id="subscriber-log" class="data-box sub-box">Waiting for data batch...</div>
+    </div>
+</div>
+
+<script>
+    const pubLog = document.getElementById('publisher-log');
+    const subLog = document.getElementById('subscriber-log');
+    const kpiPub = document.getElementById('kpi-published');
+    const kpiSub = document.getElementById('kpi-processed');
+    const kpiDrop = document.getElementById('kpi-dropped');
+
+    let publishedCount = 0;
+    let processedCount = 0;
+    let droppedCount = 0;
+    let eventBuffer = [];
+
+    const eventSource = new EventSource('/api/events/stream');
+
+    eventSource.onopen = () => {
+        pubLog.innerHTML = '';
+        subLog.innerHTML = '';
+    };
+
+    eventSource.onmessage = (event) => {
+        const sensorData = JSON.parse(event.data);
+        publishedCount++;
+        kpiPub.innerText = publishedCount.toLocaleString();
+
+        const time = new Date(sensorData.timestamp).toLocaleTimeString();
+        const id = sensorData.eventId.substring(0, 6);
+        const temp = sensorData.temperature.toFixed(2);
+
+        const pubElement = document.createElement('div');
+        pubElement.className = 'event-line';
+        pubElement.innerHTML = `[${time}] Emit -> ID: <span class="highlight-id">${id}</span> | T: <span class="highlight-temp">${temp}°C</span>`;
+        pubLog.prepend(pubElement);
+
+        if (pubLog.childNodes.length > 40) pubLog.removeChild(pubLog.lastChild);
+
+        if (eventBuffer.length < 20) {
+            eventBuffer.push(sensorData);
+        } else {
+            droppedCount++;
+            kpiDrop.innerText = droppedCount.toLocaleString();
+        }
+    };
+
+    setInterval(() => {
+        if (eventBuffer.length >= 5) {
+            const batch = eventBuffer.splice(0, 5);
+
+            const divider = document.createElement('div');
+            divider.className = 'batch-divider';
+            divider.innerText = `--- Processing Batch of 5 ---`;
+            subLog.prepend(divider);
+
+            batch.reverse().forEach(sensorData => {
+                processedCount++;
+                kpiSub.innerText = processedCount.toLocaleString();
+
+                const time = new Date(sensorData.timestamp).toLocaleTimeString();
+                const id = sensorData.eventId.substring(0, 6);
+                const temp = sensorData.temperature.toFixed(2);
+
+                const subElement = document.createElement('div');
+                subElement.className = 'event-line';
+                subElement.innerHTML = `[${time}] Processed -> ID: <span class="highlight-id">${id}</span> | T: ${temp}°C`;
+                subLog.prepend(subElement);
+            });
+
+            if (subLog.childNodes.length > 50) {
+                for(let i=0; i<6; i++) subLog.removeChild(subLog.lastChild);
+            }
+        }
+    }, 2000);
+
+</script>
+</body>
+</html>
